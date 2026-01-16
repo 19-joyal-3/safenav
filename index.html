@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <title>SafeNav Kerala Pro - AI Smart Route</title>
+    
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <link rel="stylesheet" href="https://unpkg.com/leaflet-routing-machine@3.2.12/dist/leaflet-routing-machine.css" />
+    
+    <style>
+        :root { 
+            --accent: #00d2ff; 
+            --danger: #ff4757; 
+            --glass: rgba(15, 15, 15, 0.92);
+            --neon: #00ff00;
+        }
+        
+        body { margin: 0; padding: 0; font-family: 'Segoe UI', system-ui, sans-serif; background: #000; color: #fff; overflow: hidden; }
+        #map { height: 100vh; width: 100vw; z-index: 1; transition: filter 0.3s; }
+
+        .glass-panel {
+            position: absolute; z-index: 3000;
+            background: var(--glass);
+            backdrop-filter: blur(15px);
+            -webkit-backdrop-filter: blur(15px);
+            border: 1px solid rgba(255,255,255,0.1);
+            border-radius: 16px;
+            box-shadow: 0 8px 32px rgba(0,0,0,0.6);
+        }
+
+        #nav-panel { top: 20px; left: 20px; width: 320px; padding: 20px; transition: transform 0.4s; }
+        .input-group { margin-bottom: 12px; }
+        input {
+            width: 100%; padding: 12px; border-radius: 8px; border: 1px solid #333;
+            background: rgba(0,0,0,0.4); color: #fff; box-sizing: border-box; outline: none;
+        }
+        input:focus { border-color: var(--accent); }
+
+        #go-btn {
+            width: 100%; background: linear-gradient(135deg, #007bff, #00d2ff);
+            color: white; font-weight: 700; padding: 14px; border: none;
+            border-radius: 8px; cursor: pointer; text-transform: uppercase;
+        }
+
+        /* Routing Instructions Styling */
+        .leaflet-routing-container {
+            background: var(--glass) !important;
+            color: #fff !important;
+            border: 1px solid rgba(255,255,255,0.1) !important;
+            border-radius: 12px !important;
+            max-height: 250px;
+            overflow-y: auto;
+            margin-top: 20px !important;
+            width: 320px !important;
+            transition: all 0.4s cubic-bezier(0.4, 0, 0.2, 1);
+        }
+
+        .itinerary-hidden { transform: translateX(-150%); opacity: 0; pointer-events: none; }
+
+        #action-bar { position: absolute; top: 20px; right: 20px; display: flex; gap: 10px; z-index: 3000; }
+        .icon-btn { 
+            width: 45px; height: 45px; display: flex; align-items: center; 
+            justify-content: center; cursor: pointer; font-size: 20px; 
+        }
+
+        #status-panel { 
+            bottom: 30px; left: 50%; transform: translateX(-50%);
+            padding: 12px 25px; font-size: 14px; font-weight: 600;
+            display: flex; align-items: center; gap: 20px; min-width: 400px; justify-content: space-between;
+            transition: border-color 0.3s, background 0.3s;
+        }
+
+        #speedometer { display: flex; align-items: baseline; gap: 4px; border-right: 1px solid rgba(255,255,255,0.1); padding-right: 20px; }
+        #speed-val { font-size: 28px; font-weight: 800; color: var(--neon); font-family: 'Courier New', monospace; transition: color 0.3s; }
+        .unit { font-size: 10px; color: #aaa; text-transform: uppercase; }
+
+        #recalc-btn {
+            background: rgba(255,255,255,0.1); border: 1px solid var(--accent);
+            color: var(--accent); padding: 4px 10px; border-radius: 4px;
+            cursor: pointer; font-size: 11px; display: none;
+        }
+
+        /* Radar Marker */
+        .radar-container { display: flex; align-items: center; justify-content: center; }
+        .radar-dot { width: 8px; height: 8px; background: var(--danger); border-radius: 50%; z-index: 2; border: 1.5px solid #fff; }
+        .radar-pulse { position: absolute; width: 22px; height: 22px; background: var(--danger); border-radius: 50%; animation: pulse-ring 1.8s infinite; }
+        @keyframes pulse-ring { 0% { transform: scale(0.4); opacity: 0.9; } 100% { transform: scale(1.3); opacity: 0; } }
+
+        .heartbeat { width: 10px; height: 10px; background: var(--neon); border-radius: 50%; box-shadow: 0 0 10px var(--neon); animation: beat 1s infinite alternate; }
+        @keyframes beat { from { opacity: 0.4; } to { opacity: 1; } }
+    </style>
+</head>
+<body>
+
+<div id="action-bar">
+    <div id="minimize-btn" class="glass-panel icon-btn" style="position:relative; display:none; width:auto; padding:0 15px; font-size:12px;" onclick="toggleInstructions()">📋 DIRECTIONS</div>
+    <div id="theme-btn" class="glass-panel icon-btn" style="position:relative;" onclick="toggleTheme()">🌓</div>
+</div>
+
+<div id="nav-panel" class="glass-panel">
+    <div style="display: flex; align-items: center; gap: 10px; margin-bottom: 20px;">
+        <div class="heartbeat"></div>
+        <h3 style="margin:0; font-size: 18px; letter-spacing: 0.5px; color: var(--accent);">SAFENAV KERALA</h3>
+    </div>
+    
+    <div class="input-group"><input list="kerala-locs" id="start-node" placeholder="📍 Start (Current GPS)"></div>
+    <div class="input-group"><input list="kerala-locs" id="end-node" placeholder="🏁 Destination"></div>
+    
+    <datalist id="kerala-locs">
+        <option value="Kochi"> <option value="Trivandrum"> <option value="Munnar">
+        <option value="Wayanad"> <option value="Thrissur"> <option value="Kozhikode">
+        <option value="Alappuzha"> <option value="Palakkad"> <option value="Kannur">
+    </datalist>
+    
+    <button id="go-btn" onclick="startNavigation()">Start Smart Drive</button>
+</div>
+
+<div id="map"></div>
+
+<div id="status-panel" class="glass-panel">
+    <div id="speedometer">
+        <span id="speed-val">0</span>
+        <span class="unit">km/h</span>
+    </div>
+    <span id="status-text">🛰️ INITIALIZING...</span>
+    <button id="recalc-btn" onclick="startNavigation()">🔄 RE-SYNC</button>
+</div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://unpkg.com/leaflet-routing-machine@3.2.12/dist/leaflet-routing-machine.js"></script>
+
+<script>
+    const API_KEY = "eyJvcmciOiI1YjNjZTM1OTc4NTExMTAwMDFjZjYyNDgiLCJpZCI6ImYzMzZmZGU5YzI2MDRhZWI4MmJjMjlhZTIwODlhOWZjIiwiaCI6Im11cm11cjY0In0=";
+    
+    let isDark = true;
+    let overspeedAlerted = false;
+    const map = L.map('map', { zoomControl: false, preferCanvas: true }).setView([10.5, 76.5], 8);
+    let tileLayer = L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png').addTo(map);
+
+    function toggleTheme() {
+        isDark = !isDark;
+        map.removeLayer(tileLayer);
+        tileLayer = L.tileLayer(isDark ? 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png' : 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png').addTo(map);
+    }
+
+    function toggleInstructions() {
+        const container = document.querySelector('.leaflet-routing-container');
+        if (container) container.classList.toggle('itinerary-hidden');
+    }
+
+    const radarIcon = L.divIcon({
+        className: 'radar-container',
+        html: '<div class="radar-pulse"></div><div class="radar-dot"></div>',
+        iconSize: [24, 24], iconAnchor: [12, 12]
+    });
+
+    const userMarker = L.circleMarker([0,0], { radius: 9, color: '#fff', weight: 3, fillOpacity: 1, fillColor: '#007bff' }).addTo(map);
+    let routeLayer = null, routingControl = null, aiCams = [];
+    let liveLat = 0, liveLng = 0;
+
+    async function initCameras() {
+        try {
+            const res = await fetch('cameras.json');
+            aiCams = await res.json();
+            aiCams.forEach(cam => {
+                L.marker([cam.lat, cam.lng], { icon: radarIcon }).addTo(map).bindTooltip(cam.name);
+            });
+            updateStatus("✅ AI SENSORS ACTIVE");
+        } catch (e) { updateStatus("⚠️ GPS MODE READY"); }
+    }
+
+    // SPEEDOMETER & GPS UPDATES
+    navigator.geolocation.watchPosition(pos => {
+        liveLat = pos.coords.latitude; 
+        liveLng = pos.coords.longitude;
+        
+        // Velocity Calculation
+        const speedKmh = pos.coords.speed ? Math.round(pos.coords.speed * 3.6) : 0;
+        const speedEl = document.getElementById('speed-val');
+        speedEl.innerText = speedKmh;
+
+        // OVERSPEED LOGIC (90 km/h)
+        if (speedKmh > 90) {
+            speedEl.style.color = "var(--danger)";
+            updateStatus("⚠️ SLOW DOWN!", true);
+            if (!overspeedAlerted) {
+                speak("Warning. You are exceeding the speed limit. Please slow down.");
+                overspeedAlerted = true;
+            }
+        } else {
+            speedEl.style.color = "var(--neon)";
+            overspeedAlerted = false;
+        }
+
+        userMarker.setLatLng([liveLat, liveLng]);
+        checkSafety(liveLat, liveLng);
+    }, null, { enableHighAccuracy: true });
+
+    // Sudden Braking Detection
+    window.addEventListener('devicemotion', (event) => {
+        const acc = event.acceleration;
+        if (acc && acc.y < -3.5) { 
+            updateStatus("🚨 HARSH BRAKING!", true);
+            setTimeout(() => updateStatus("🛣️ RESUMING NAV"), 2000);
+        }
+    });
+
+    async function startNavigation() {
+        const startVal = document.getElementById('start-node').value;
+        const destVal = document.getElementById('end-node').value;
+        if (!destVal) return alert("Please enter a destination");
+        
+        updateStatus("🔍 CALCULATING ROUTE...");
+        
+        const geoEnd = await fetch(`https://nominatim.openstreetmap.org/search?format=json&q=${destVal}, Kerala`).then(r => r.json());
+        if (!geoEnd.length) return updateStatus("❌ LOCATION NOT FOUND");
+        const endCoords = { lat: geoEnd[0].lat, lng: geoEnd[0].lon };
+
+        let startCoords = { lat: liveLat, lng: liveLng };
+        if (startVal) {
+            const geoStart = await fetch(`https://nominatim.openstreetmap.org/search?format=json&q=${startVal}, Kerala`).then(r => r.json());
+            if (geoStart.length) startCoords = { lat: geoStart[0].lat, lng: geoStart[0].lon };
+        }
+
+        try {
+            const routeData = await fetch('https://api.openrouteservice.org/v2/directions/driving-car/geojson', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'Authorization': API_KEY },
+                body: JSON.stringify({ "coordinates": [[parseFloat(startCoords.lng), parseFloat(startCoords.lat)], [parseFloat(endCoords.lng), parseFloat(endCoords.lat)]] })
+            }).then(r => r.json());
+
+            if (routeLayer) map.removeLayer(routeLayer);
+            if (routingControl) map.removeControl(routingControl);
+
+            const coords = routeData.features[0].geometry.coordinates.map(c => [c[1], c[0]]);
+            routeLayer = L.polyline(coords, { color: '#00d2ff', weight: 7, opacity: 0.8, lineCap: 'round' }).addTo(map);
+            map.fitBounds(routeLayer.getBounds(), { padding: [80, 80] });
+
+            routingControl = L.Routing.control({
+                waypoints: [L.latLng(startCoords.lat, startCoords.lng), L.latLng(endCoords.lat, endCoords.lon)],
+                lineOptions: { styles: [{ color: 'transparent' }] },
+                createMarker: () => null,
+                addWaypoints: false,
+                draggableWaypoints: false
+            }).addTo(map);
+
+            document.getElementById('minimize-btn').style.display = 'flex';
+            document.getElementById('recalc-btn').style.display = 'block';
+
+            const summary = routeData.features[0].properties.summary;
+            const dist = (summary.distance / 1000).toFixed(1);
+            const minsTotal = Math.ceil(summary.duration / 60);
+            const hours = Math.floor(minsTotal / 60);
+            const mins = minsTotal % 60;
+            const timeStr = hours > 0 ? `${hours}h ${mins}m` : `${mins} mins`;
+
+            updateStatus(`🏁 ${dist} KM | ⏱️ ${timeStr}`);
+            speak(`Path found. ${dist} kilometers to destination.`);
+        } catch (err) {
+            updateStatus("❌ ROUTING ERROR");
+        }
+    }
+
+    function checkSafety(lat, lng) {
+        aiCams.forEach(cam => {
+            const dist = map.distance([lat, lng], [cam.lat, cam.lng]);
+            if (dist < 400 && !cam.alerted) {
+                speak(`Attention! AI Camera ahead at ${cam.name}`);
+                cam.alerted = true;
+                updateStatus(`🚨 AI CAM: ${cam.name}`, true);
+            } else if (dist > 600) { cam.alerted = false; }
+        });
+    }
+
+    function updateStatus(text, critical = false) {
+        const el = document.getElementById('status-text');
+        const panel = document.getElementById('status-panel');
+        el.innerText = text;
+        el.style.color = critical ? "var(--danger)" : "var(--neon)";
+        panel.style.borderColor = critical ? "var(--danger)" : "rgba(255,255,255,0.1)";
+        if (critical) {
+            panel.style.background = "rgba(255, 71, 87, 0.1)";
+        } else {
+            panel.style.background = "var(--glass)";
+        }
+    }
+
+    function speak(text) {
+        window.speechSynthesis.cancel();
+        const msg = new SpeechSynthesisUtterance(text);
+        msg.rate = 1.0;
+        window.speechSynthesis.speak(msg);
+    }
+
+    initCameras();
+</script>
+</body>
+</html>
